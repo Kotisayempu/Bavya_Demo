@@ -1,11 +1,11 @@
-const API_BASE_URL = "http://127.0.0.1:5000/api";
+const API_BASE_URL = "http://localhost:5000/api";
 
 async function request(endpoint, options = {}) {
   const token = localStorage.getItem("token");
   const headers = {
     "Content-Type": "application/json",
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(options.headers || {}),
+    ...options.headers,
   };
 
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
@@ -13,10 +13,14 @@ async function request(endpoint, options = {}) {
     headers,
   });
 
-  const data = await response.json();
+  const data = await response.json().catch(() => ({}));
+
   if (!response.ok) {
-    throw new Error(data.message || "Something went wrong");
+    const error = new Error(data.message || "Something went wrong");
+    error.status = response.status;
+    throw error;
   }
+
   return data;
 }
 
@@ -34,8 +38,10 @@ export function loginUser(username, password) {
   });
 }
 
-export function fetchAllUsers() {
-  return request("/admin/users");
+export function getAllUsers() {
+  return request("/admin/users", {
+    method: "GET",
+  });
 }
 
 export function updateUserStatus(userId, status) {
@@ -45,11 +51,13 @@ export function updateUserStatus(userId, status) {
   });
 }
 
-export function fetchUserData() {
-  return request("/data");
+export function getUserData() {
+  return request("/data", {
+    method: "GET",
+  });
 }
 
-export function saveUserData(title, content) {
+export function createUserData(title, content) {
   return request("/data", {
     method: "POST",
     body: JSON.stringify({ title, content }),
