@@ -1,3 +1,6 @@
+import React from 'react';
+// ...keep your existing imports below this line
+
 import { useState, useEffect } from "react";
 import { registerUser, loginUser, fetchAllUsers, updateUserStatus, fetchUserData, saveUserData, deleteUserData } from "./api";
 

@@ -1,16 +1,24 @@
 import os
 import datetime
+from pathlib import Path
 from functools import wraps
-from flask import Flask, request, jsonify
+from typing import Any, Callable
+from dotenv import load_dotenv
+from flask import Flask, Response, request, jsonify
 from flask_cors import CORS
 import mysql.connector
 from werkzeug.security import generate_password_hash, check_password_hash
 import jwt
 
-from pathlib import Path
-from dotenv import load_dotenv
-
 load_dotenv(Path(__file__).resolve().parent / ".env")
+
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+if not JWT_SECRET_KEY:
+    raise RuntimeError("JWT_SECRET_KEY environment variable is not set.")
+
+app = Flask(__name__)
+CORS(app)
+app.config["SECRET_KEY"] = JWT_SECRET_KEY
 
 DB_CONFIG: dict[str, str | int] = {
     "host": os.environ.get("DB_HOST", "localhost"),
@@ -21,11 +29,11 @@ DB_CONFIG: dict[str, str | int] = {
 }
 
 
-def get_db_connection():
+def get_db_connection() -> Any:
     return mysql.connector.connect(**DB_CONFIG)
 
 
-def init_db():
+def init_db() -> None:
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
 
@@ -58,7 +66,14 @@ def init_db():
     cursor.execute("SELECT id FROM users WHERE username = %s", ("bavya",))
     admin_exists = cursor.fetchone()
     if not admin_exists:
-        admin_password_hash = generate_password_hash("bavya23")
+        admin_password = os.environ.get("ADMIN_PASSWORD")
+        if not admin_password:
+            cursor.close()
+            conn.close()
+            raise RuntimeError(
+                "ADMIN_PASSWORD environment variable is required to seed the admin user."
+            )
+        admin_password_hash = generate_password_hash(admin_password)
         cursor.execute(
             """
             INSERT INTO users (username, password_hash, role, status)
@@ -72,16 +87,20 @@ def init_db():
     conn.close()
 
 
-def token_required(f):
+def token_required(
+    f: Callable[..., tuple[Response, int]]
+) -> Callable[..., tuple[Response, int]]:
     @wraps(f)
-    def decorated(*args, **kwargs):
+    def decorated(*args: Any, **kwargs: Any) -> tuple[Response, int]:
         auth_header = request.headers.get("Authorization", "")
         if not auth_header.startswith("Bearer "):
             return jsonify({"message": "Authorization token is missing"}), 401
 
         token = auth_header.split(" ")[1]
         try:
-            payload = jwt.decode(token, app.config["SECRET_KEY"], algorithms=["HS256"])
+            payload = jwt.decode(
+                token, app.config["SECRET_KEY"], algorithms=["HS256"]
+            )
         except jwt.ExpiredSignatureError:
             return jsonify({"message": "Session expired, please login again"}), 401
         except jwt.InvalidTokenError:
@@ -106,7 +125,7 @@ def token_required(f):
 
 
 @app.route("/api/register", methods=["POST"])
-def register():
+def register() -> tuple[Response, int]:
     data = request.get_json() or {}
     username = (data.get("username") or "").strip()
     password = data.get("password") or ""
@@ -135,13 +154,14 @@ def register():
     cursor.close()
     conn.close()
 
-    return jsonify(
-        {"message": "Registration successful. Waiting for admin approval."}
-    ), 201
+    return (
+        jsonify({"message": "Registration successful. Waiting for admin approval."}),
+        201,
+    )
 
 
 @app.route("/api/login", methods=["POST"])
-def login():
+def login() -> tuple[Response, int]:
     data = request.get_json() or {}
     username = (data.get("username") or "").strip()
     password = data.get("password") or ""
@@ -179,22 +199,25 @@ def login():
         algorithm="HS256",
     )
 
-    return jsonify(
-        {
-            "token": token,
-            "user": {
-                "id": user["id"],
-                "username": user["username"],
-                "role": user["role"],
-                "status": user["status"],
-            },
-        }
-    ), 200
+    return (
+        jsonify(
+            {
+                "token": token,
+                "user": {
+                    "id": user["id"],
+                    "username": user["username"],
+                    "role": user["role"],
+                    "status": user["status"],
+                },
+            }
+        ),
+        200,
+    )
 
 
 @app.route("/api/admin/users", methods=["GET"])
 @token_required
-def get_all_users(current_user):
+def get_all_users(current_user: dict[str, Any]) -> tuple[Response, int]:
     if current_user["role"] != "admin":
         return jsonify({"message": "Admin access required"}), 403
 
@@ -220,7 +243,7 @@ def get_all_users(current_user):
 
 @app.route("/api/admin/users/<int:user_id>/status", methods=["PUT"])
 @token_required
-def update_user_status(current_user, user_id):
+def update_user_status(current_user: dict[str, Any], user_id: int) -> tuple[Response, int]:
     if current_user["role"] != "admin":
         return jsonify({"message": "Admin access required"}), 403
 
@@ -248,7 +271,7 @@ def update_user_status(current_user, user_id):
 
 @app.route("/api/data", methods=["GET"])
 @token_required
-def get_user_data(current_user):
+def get_user_data(current_user: dict[str, Any]) -> tuple[Response, int]:
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
     cursor.execute(
@@ -272,7 +295,7 @@ def get_user_data(current_user):
 
 @app.route("/api/data", methods=["POST"])
 @token_required
-def create_user_data(current_user):
+def create_user_data(current_user: dict[str, Any]) -> tuple[Response, int]:
     data = request.get_json() or {}
     title = (data.get("title") or "").strip()
     content = (data.get("content") or "").strip()
@@ -299,7 +322,7 @@ def create_user_data(current_user):
 
 @app.route("/api/data/<int:item_id>", methods=["DELETE"])
 @token_required
-def delete_user_data(current_user, item_id):
+def delete_user_data(current_user: dict[str, Any], item_id: int) -> tuple[Response, int]:
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute(
